@@ -1,0 +1,54 @@
+# Bubble Writer Configuration
+
+# Game settings
+game:
+  default_difficulty: "intermediate"
+  auto_generate: false
+  cache_texts: true
+  max_text_length: 500
+  min_text_length: 50
+  difficulties:
+    - "easy"
+    - "intermediate"
+    - "hard"
+  default_theme: "dracula"
+
+# LLM (OpenRouter) settings
+llm:
+  provider: "openrouter"
+  model: "meta-llama/llama-3.2-3b-instruct:free"
+  api_key_env: "OPENROUTER_API_KEY"
+  base_url: "https://openrouter.ai/api/v1"
+  timeout: "60s"
+  max_tokens: 500
+  temperature: 0.7
+  top_p: 0.9
+  cache_enabled: true
+  cache_ttl: "24h"
+
+# UI settings
+ui:
+  theme: "dracula"
+  show_realtime_stats: true
+  autoadvance_words: true
+  show_progress_bar: true
+  compact_mode: false
+  alt_screen: true
+  progress_bar_width: 30
+  refresh_rate: 1000
+
+# Logging settings
+logging:
+  level: "info"
+  file: "bubble-writer.log"
+  max_size: 100
+  max_backups: 3
+  max_age: 28
+  compress: true
+
+# Directory paths
+paths:
+  config_dir: "~/.config/bubble-writer"
+  cache_dir: "~/.cache/bubble-writer"
+  log_dir: "~/.local/share/bubble-writer/logs"
+  data_dir: "~/.local/share/bubble-writer"
