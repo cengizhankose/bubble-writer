@@ -14,6 +14,7 @@ type TextStyles struct {
 	Stats     lipgloss.Style
 	Help      lipgloss.Style
 	Progress  lipgloss.Style
+	Error     lipgloss.Style
 }
 
 // DefaultStyles returns the default text styles
@@ -45,6 +46,12 @@ func DefaultStyles() TextStyles {
 		Progress: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#50FA7B")).
 			Background(lipgloss.Color("#44475A")),
+		Error: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#FF5555")).
+			Background(lipgloss.Color("#1D1F21")).
+			Bold(true).
+			Padding(0, 1).
+			Border(lipgloss.RoundedBorder()),
 	}
 }
 
@@ -77,6 +84,12 @@ func LightStyles() TextStyles {
 		Progress: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#27AE60")).
 			Background(lipgloss.Color("#ECF0F1")),
+		Error: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#E74C3C")).
+			Background(lipgloss.Color("#FFFFFF")).
+			Bold(true).
+			Padding(0, 1).
+			Border(lipgloss.RoundedBorder()),
 	}
 }
 
@@ -110,6 +123,12 @@ func CyberpunkStyles() TextStyles {
 		Progress: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#00FFFF")).
 			Background(lipgloss.Color("#FF00FF")),
+		Error: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#FF0000")).
+			Background(lipgloss.Color("#000000")).
+			Bold(true).
+			Padding(0, 1).
+			Border(lipgloss.RoundedBorder()),
 	}
 }
 
@@ -142,6 +161,12 @@ func MonochromeStyles() TextStyles {
 		Progress: lipgloss.NewStyle().
 			Foreground(lipgloss.Color("#FFFFFF")).
 			Background(lipgloss.Color("#333333")),
+		Error: lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#FFFFFF")).
+			Background(lipgloss.Color("#333333")).
+			Bold(true).
+			Padding(0, 1).
+			Border(lipgloss.RoundedBorder()),
 	}
 }
 

@@ -69,6 +69,29 @@ type Error struct {
 	Type    string `json:"type"`
 }
 
+// StreamChoice represents a choice in a streaming response
+type StreamChoice struct {
+	Index        int           `json:"index"`
+	Delta        StreamMessage `json:"delta"`
+	LogProbs     any           `json:"logprobs"`
+	FinishReason *string       `json:"finish_reason"`
+}
+
+// StreamMessage represents the delta in a streaming response
+type StreamMessage struct {
+	Role    string `json:"role,omitempty"`
+	Content string `json:"content,omitempty"`
+}
+
+// StreamResponse represents a streaming response chunk
+type StreamResponse struct {
+	ID      string         `json:"id"`
+	Object  string         `json:"object"`
+	Created int64          `json:"created"`
+	Model   string         `json:"model"`
+	Choices []StreamChoice `json:"choices"`
+}
+
 // ErrorResponse represents an error response from the API
 type ErrorResponse struct {
 	Error Error `json:"error"`
@@ -144,6 +167,12 @@ type Client interface {
 
 	// SetConfig updates the configuration
 	SetConfig(config *LLMConfig) error
+
+	// GenerateTextStream generates text with streaming responses
+	GenerateTextStream(opts TextGenerationOptions, onChunk func(string) error) (string, error)
+
+	// GenerateTextStreamWithModel generates text using a specific model with streaming
+	GenerateTextStreamWithModel(model string, opts TextGenerationOptions, onChunk func(string) error) (string, error)
 }
 
 // Generator interface defines the contract for text generators

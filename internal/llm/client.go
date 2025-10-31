@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -33,6 +34,11 @@ func NewOpenRouterClient(config *LLMConfig) *OpenRouterClient {
 // GenerateText generates text using OpenRouter API
 func (c *OpenRouterClient) GenerateText(opts TextGenerationOptions) (string, error) {
 	return c.GenerateTextWithModel(c.config.Model, opts)
+}
+
+// GenerateTextStream generates text with streaming responses
+func (c *OpenRouterClient) GenerateTextStream(opts TextGenerationOptions, onChunk func(string) error) (string, error) {
+	return c.GenerateTextStreamWithModel(c.config.Model, opts, onChunk)
 }
 
 // GenerateTextWithModel generates text using a specific model
@@ -84,6 +90,135 @@ func (c *OpenRouterClient) GenerateTextWithModel(model string, opts TextGenerati
 
 	text := response.Choices[0].Message.Content
 	return c.cleanGeneratedText(text), nil
+}
+
+// GenerateTextStreamWithModel generates text using a specific model with streaming
+func (c *OpenRouterClient) GenerateTextStreamWithModel(model string, opts TextGenerationOptions, onChunk func(string) error) (string, error) {
+	promptBuilder := NewPromptBuilder()
+	promptBuilder.ValidateOptions(&opts)
+
+	systemPrompt := promptBuilder.buildSystemPrompt(opts)
+	userPrompt := promptBuilder.buildUserPrompt(opts)
+
+	request := Request{
+		Model: model,
+		Messages: []Message{
+			{Role: RoleSystem, Content: systemPrompt},
+			{Role: RoleUser, Content: userPrompt},
+		},
+		MaxTokens:   c.config.MaxTokens,
+		Temperature: c.config.Temperature,
+		TopP:        c.config.TopP,
+		Stream:      true, // Enable streaming
+	}
+
+	var lastErr error
+
+	for attempt := 0; attempt < c.config.RetryAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(c.config.RetryDelay)
+		}
+
+		text, err := c.makeStreamingRequest(request, onChunk)
+		if err == nil {
+			return text, nil
+		}
+		lastErr = err
+
+		// Don't retry on certain errors
+		if c.isNonRetryableError(err) {
+			break
+		}
+	}
+
+	return "", fmt.Errorf("failed to generate text after %d attempts: %w", c.config.RetryAttempts, lastErr)
+}
+
+// makeStreamingRequest makes a streaming HTTP request to the OpenRouter API
+func (c *OpenRouterClient) makeStreamingRequest(request Request, onChunk func(string) error) (string, error) {
+	url := c.config.BaseURL + "/chat/completions"
+
+	jsonData, err := json.Marshal(request)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	req := fasthttp.AcquireRequest()
+	defer fasthttp.ReleaseRequest(req)
+
+	req.SetRequestURI(url)
+	req.Header.SetMethod("POST")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.config.APIKey)
+	req.Header.Set("HTTP-Referer", "https://github.com/cengizhankose/bubble-writer")
+	req.Header.Set("X-Title", "Bubble Writer")
+	req.Header.Set("Accept", "text/event-stream")
+	req.SetBody(jsonData)
+
+	resp := fasthttp.AcquireResponse()
+	defer fasthttp.ReleaseResponse(resp)
+
+	if err := c.client.Do(req, resp); err != nil {
+		return "", fmt.Errorf("HTTP request failed: %w", err)
+	}
+
+	if resp.StatusCode() != http.StatusOK {
+		body := string(resp.Body())
+		return "", fmt.Errorf("API request failed with status %d: %s", resp.StatusCode(), body)
+	}
+
+	// Process streaming response
+	return c.processStreamingResponse(resp.Body(), onChunk)
+}
+
+// processStreamingResponse processes Server-Sent Events (SSE) response
+func (c *OpenRouterClient) processStreamingResponse(body []byte, onChunk func(string) error) (string, error) {
+	var fullText strings.Builder
+
+	scanner := bufio.NewScanner(bytes.NewReader(body))
+	for scanner.Scan() {
+		line := scanner.Text()
+
+		// Skip empty lines and comments
+		if line == "" || strings.HasPrefix(line, ":") {
+			continue
+		}
+
+		// Process SSE data lines
+		if strings.HasPrefix(line, "data: ") {
+			data := strings.TrimPrefix(line, "data: ")
+
+			// Handle end of stream
+			if data == "[DONE]" {
+				break
+			}
+
+			// Parse JSON chunk
+			var chunk StreamResponse
+			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+				continue // Skip malformed chunks
+			}
+
+			// Extract content from choices
+			if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
+				content := chunk.Choices[0].Delta.Content
+				fullText.WriteString(content)
+
+				// Call the chunk callback
+				if onChunk != nil {
+					if err := onChunk(content); err != nil {
+						return "", fmt.Errorf("chunk callback failed: %w", err)
+					}
+				}
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("error reading streaming response: %w", err)
+	}
+
+	return c.cleanGeneratedText(fullText.String()), nil
 }
 
 // GetModels returns available models from OpenRouter

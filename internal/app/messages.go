@@ -23,6 +23,20 @@ type TextGeneratedMsg struct {
 // GenerateAITextMsg is sent when AI text generation is requested
 type GenerateAITextMsg struct{}
 
+// TextStreamStartMsg is sent when AI text streaming starts
+type TextStreamStartMsg struct{}
+
+// TextStreamChunkMsg is sent when a chunk of AI text is received
+type TextStreamChunkMsg struct {
+	Text string
+}
+
+// TextStreamEndMsg is sent when AI text streaming ends
+type TextStreamEndMsg struct {
+	Text string
+	Err  error
+}
+
 // ConfigReloadMsg is sent when configuration should be reloaded
 type ConfigReloadMsg struct{}
 

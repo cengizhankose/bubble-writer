@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cengizhankose/bubble-writer/internal/config"
@@ -32,6 +33,9 @@ type App struct {
 	// Application state
 	initialized     bool
 	isGeneratingText bool
+	isStreamingText bool
+	streamingText   strings.Builder
+	lastError       string
 }
 
 // NewApp creates a new application instance
@@ -145,6 +149,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case GenerateAITextMsg:
 		return a.handleGenerateAITextMsg()
 
+	case TextStreamStartMsg:
+		return a.handleTextStreamStartMsg(msg)
+
+	case TextStreamChunkMsg:
+		return a.handleTextStreamChunkMsg(msg)
+
+	case TextStreamEndMsg:
+		return a.handleTextStreamEndMsg(msg)
+
 	case ErrorMsg:
 		return a.handleErrorMsg(msg)
 
@@ -164,7 +177,7 @@ func (a *App) View() string {
 		return "Error: Application not properly initialized"
 	}
 
-	return a.renderer.RenderWithLLMStatus(a.model, a.llmEnabled, a.isGeneratingText)
+	return a.renderer.RenderWithError(a.model, a.llmEnabled, a.isGeneratingText, a.lastError)
 }
 
 // handleKeyMsg handles keyboard input
@@ -272,6 +285,7 @@ func (a *App) handleThemeChangeMsg(msg ThemeChangeMsg) (tea.Model, tea.Cmd) {
 // handleGenerateAITextMsg handles AI text generation requests
 func (a *App) handleGenerateAITextMsg() (tea.Model, tea.Cmd) {
 	a.isGeneratingText = true
+	a.lastError = "" // Clear any previous error
 	return a, a.GenerateRandomLLMText()
 }
 
@@ -300,16 +314,66 @@ func (a *App) handleTextGeneratedMsg(msg TextGeneratedMsg) (tea.Model, tea.Cmd) 
 
 	if msg.Text != "" {
 		a.textProvider.AddText(msg.Text)
+		// Reset the model with the new AI-generated text
+		a.model.Reset(msg.Text)
+		a.lastError = "" // Clear any previous error on success
 	}
+
+	// Force immediate screen refresh to clear "Generating..." message
+	return a, a.tickCmd()
+}
+
+// handleTextStreamStartMsg handles the start of text streaming
+func (a *App) handleTextStreamStartMsg(msg TextStreamStartMsg) (tea.Model, tea.Cmd) {
+	a.isStreamingText = true
+	a.streamingText.Reset()
 	return a, nil
+}
+
+// handleTextStreamChunkMsg handles incoming text chunks during streaming
+func (a *App) handleTextStreamChunkMsg(msg TextStreamChunkMsg) (tea.Model, tea.Cmd) {
+	if a.isStreamingText {
+		a.streamingText.WriteString(msg.Text)
+		// Update the model with the current streaming text
+		a.model.Reset(a.streamingText.String())
+	}
+	return a, a.tickCmd() // Force UI refresh to show new text
+}
+
+// handleTextStreamEndMsg handles the end of text streaming
+func (a *App) handleTextStreamEndMsg(msg TextStreamEndMsg) (tea.Model, tea.Cmd) {
+	a.isStreamingText = false
+	a.isGeneratingText = false
+
+	if msg.Err != nil {
+		// Handle streaming error
+		return a, func() tea.Msg {
+			return ErrorMsg{Error: fmt.Errorf("streaming failed: %w", msg.Err)}
+		}
+	}
+
+	if msg.Text != "" {
+		a.textProvider.AddText(msg.Text)
+		// Reset the model with the complete text
+		a.model.Reset(msg.Text)
+	}
+
+	return a, a.tickCmd() // Force UI refresh
 }
 
 // handleErrorMsg handles error messages
 func (a *App) handleErrorMsg(msg ErrorMsg) (tea.Model, tea.Cmd) {
-	// For now, just log the error and continue
-	// In a real application, you might want to show an error UI
+	// Reset generation state on error
+	a.isGeneratingText = false
+	a.isStreamingText = false
+	a.streamingText.Reset()
+
+	// Set error for display
+	a.lastError = msg.Error.Error()
+
+	// Log the error
 	fmt.Printf("Error: %v\n", msg.Error)
-	return a, nil
+	return a, a.tickCmd() // Force UI refresh to show error
 }
 
 // tickCmd creates a command that sends tick messages periodically
@@ -394,18 +458,31 @@ func (a *App) GenerateText() tea.Cmd {
 func (a *App) GenerateTextWithOptions(opts llm.TextGenerationOptions) tea.Cmd {
 	return func() tea.Msg {
 		if a.llmEnabled && a.llmGenerator != nil {
-			if cachedText, err := a.llmGenerator.GeneratePracticeText(opts); err == nil {
-				a.textProvider.AddText(cachedText.Text)
-				return TextGeneratedMsg{Text: cachedText.Text}
-			} else {
-				fmt.Printf("Warning: LLM text generation failed: %v\n", err)
-			}
+			// Send stream start message
+			return a.GenerateTextStream(opts)
 		}
 
 		// Fallback to static text
 		fallbackText := a.textProvider.GetRandomText()
 		return TextGeneratedMsg{Text: fallbackText}
 	}
+}
+
+// GenerateTextStream generates text with streaming responses
+func (a *App) GenerateTextStream(opts llm.TextGenerationOptions) tea.Msg {
+	// For now, use the existing non-streaming method with screen refresh fix
+	if a.llmGenerator != nil {
+		if cachedText, err := a.llmGenerator.GeneratePracticeText(opts); err == nil {
+			a.textProvider.AddText(cachedText.Text)
+			return TextGeneratedMsg{Text: cachedText.Text}
+		} else {
+			fmt.Printf("Warning: LLM text generation failed: %v\n", err)
+		}
+	}
+
+	// Fallback to static text
+	fallbackText := a.textProvider.GetRandomText()
+	return TextGeneratedMsg{Text: fallbackText}
 }
 
 // IsLLMEnabled returns true if LLM integration is enabled and available

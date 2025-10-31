@@ -15,6 +15,7 @@ type Renderer struct {
 	textDisplay  *components.TextDisplay
 	statsDisplay *components.StatsDisplay
 	progressBar  *components.ProgressBar
+	errorBanner  *components.ErrorBanner
 	width        int
 	height       int
 }
@@ -29,6 +30,7 @@ func NewRenderer(themeName string) *Renderer {
 		textDisplay:  components.NewTextDisplay(themeStyles),
 		statsDisplay: components.NewStatsDisplay(themeStyles),
 		progressBar:  components.NewProgressBar(&themeStyles.Progress, 30),
+		errorBanner:  components.NewErrorBanner(themeStyles),
 		width:        80,
 		height:       24,
 	}
@@ -41,10 +43,25 @@ func (r *Renderer) Render(model game.Model) string {
 
 // RenderWithLLMStatus renders the complete UI with LLM status information
 func (r *Renderer) RenderWithLLMStatus(model game.Model, llmEnabled bool, isGeneratingText bool) string {
+	return r.RenderWithError(model, llmEnabled, isGeneratingText, "")
+}
+
+// RenderWithError renders the complete UI with error information
+func (r *Renderer) RenderWithError(model game.Model, llmEnabled bool, isGeneratingText bool, errorMessage string) string {
 	var sb strings.Builder
 
 	// Render title
 	sb.WriteString(r.renderTitle())
+
+	// Render error banner if there's an error
+	if errorMessage != "" {
+		r.errorBanner.SetError(errorMessage)
+		sb.WriteString("\n")
+		sb.WriteString(r.errorBanner.Render())
+		sb.WriteString("\n")
+	} else {
+		r.errorBanner.Clear()
+	}
 
 	// Render content based on state
 	switch model.State {
