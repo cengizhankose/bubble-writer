@@ -2,15 +2,11 @@ package llm
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 	_ "github.com/mattn/go-sqlite3"
 )
-
-// isWhitespace checks if a rune is whitespace
-func isWhitespace(r rune) bool {
-	return r == ' ' || r == '\t' || r == '\n' || r == '\r'
-}
 
 // TextGenerator implements Generator interface
 type TextGenerator struct {
@@ -22,18 +18,19 @@ type TextGenerator struct {
 }
 
 // NewTextGenerator creates a new text generator
-func NewTextGenerator(client Client) *TextGenerator {
+func NewTextGenerator(client Client, dbPath string) *TextGenerator {
 	gen := &TextGenerator{
-		client:       client,
+		client:        client,
 		promptBuilder: NewPromptBuilder(),
 	}
 
 	// Initialize cache
-	cache, err := NewTextCache("texts.db")
-	if err == nil {
-		gen.cache = cache
-		// Load cached text IDs
-		gen.cachedTexts = cache.GetTextIDs()
+	if dbPath != "" {
+		cache, err := NewTextCache(dbPath)
+		if err == nil {
+			gen.cache = cache
+			gen.cachedTexts = cache.GetTextIDs()
+		}
 	}
 
 	return gen
@@ -79,8 +76,8 @@ func (g *TextGenerator) GeneratePracticeText(opts TextGenerationOptions) (*Cache
 	// Cache the text
 	if g.cache != nil {
 		if err := g.cache.Put(cachedText); err != nil {
-			// Log warning but don't fail
-			fmt.Printf("Warning: failed to cache text: %v\n", err)
+			// Cache write failure is non-fatal, continue
+			_ = err
 		} else {
 			g.addCachedTextID(cachedText.ID)
 		}
@@ -109,7 +106,6 @@ func (g *TextGenerator) GenerateTexts(count int, opts TextGenerationOptions) ([]
 		text, err := g.GeneratePracticeText(opts)
 		if err != nil {
 			// If one text fails, continue with others
-			fmt.Printf("Warning: failed to generate text %d: %v\n", i+1, err)
 			continue
 		}
 
@@ -258,77 +254,10 @@ func (g *TextGenerator) validateAndCleanText(text string, opts TextGenerationOpt
 
 // cleanWhitespace removes excessive whitespace from text
 func (g *TextGenerator) cleanWhitespace(text string) string {
-	// Remove leading/trailing whitespace
-	text = trimString(text)
-
-	// Replace multiple spaces with single spaces
-	text = collapseSpaces(text)
-
-	// Replace multiple newlines with single newlines
-	text = collapseNewlines(text)
-
-	return text
-}
-
-// trimString removes leading/trailing whitespace
-func trimString(s string) string {
-	return trimRight(trimLeft(s))
-}
-
-// trimLeft removes leading whitespace
-func trimLeft(s string) string {
-	for len(s) > 0 && isWhitespace(rune(s[0])) {
-		s = s[1:]
-	}
-	return s
-}
-
-// trimRight removes trailing whitespace
-func trimRight(s string) string {
-	for len(s) > 0 && isWhitespace(rune(s[len(s)-1])) {
-		s = s[:len(s)-1]
-	}
-	return s
-}
-
-// collapseSpaces replaces multiple spaces with single spaces
-func collapseSpaces(s string) string {
-	result := make([]rune, 0, len(s))
-	lastWasSpace := false
-
-	for _, r := range s {
-		if isWhitespace(r) {
-			if !lastWasSpace {
-				result = append(result, ' ')
-			}
-			lastWasSpace = true
-		} else {
-			result = append(result, r)
-			lastWasSpace = false
-		}
-	}
-
-	return string(result)
-}
-
-// collapseNewlines replaces multiple newlines with single newlines
-func collapseNewlines(s string) string {
-	result := make([]rune, 0, len(s))
-	lastWasNewline := false
-
-	for _, r := range s {
-		if r == '\n' {
-			if !lastWasNewline {
-				result = append(result, '\n')
-			}
-			lastWasNewline = true
-		} else {
-			result = append(result, r)
-			lastWasNewline = false
-		}
-	}
-
-	return string(result)
+	text = strings.TrimSpace(text)
+	// Collapse multiple whitespace into single spaces
+	words := strings.Fields(text)
+	return strings.Join(words, " ")
 }
 
 
@@ -339,7 +268,7 @@ func (g *TextGenerator) isReasonableText(text string) bool {
 	}
 
 	// Check for reasonable word count
-	words := splitWords(text)
+	words := strings.Fields(text)
 	if len(words) < 10 { // At least 10 words
 		return false
 	}
@@ -369,7 +298,7 @@ func (g *TextGenerator) isReasonableText(text string) bool {
 
 // hasProperEnding checks if text ends with proper punctuation
 func (g *TextGenerator) hasProperEnding(text string) bool {
-	text = trimRight(text)
+	text = strings.TrimSpace(text)
 	if len(text) == 0 {
 		return false
 	}
@@ -380,36 +309,13 @@ func (g *TextGenerator) hasProperEnding(text string) bool {
 
 // addProperEnding adds proper punctuation to text
 func (g *TextGenerator) addProperEnding(text string) string {
-	text = trimRight(text)
+	text = strings.TrimSpace(text)
 	if len(text) == 0 {
 		return "."
 	}
 
 	// Add period if no ending punctuation
 	return text + "."
-}
-
-// splitWords splits text into words
-func splitWords(text string) []string {
-	words := make([]string, 0)
-	current := ""
-
-	for _, r := range text {
-		if isWhitespace(r) {
-			if current != "" {
-				words = append(words, current)
-				current = ""
-			}
-		} else {
-			current += string(r)
-		}
-	}
-
-	if current != "" {
-		words = append(words, current)
-	}
-
-	return words
 }
 
 // isPunctuation checks if a rune is punctuation

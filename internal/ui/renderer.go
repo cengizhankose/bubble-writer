@@ -5,7 +5,7 @@ import (
 
 	"github.com/cengizhankose/bubble-writer/internal/game"
 	"github.com/cengizhankose/bubble-writer/internal/ui/components"
-	"github.com/cengizhankose/bubble-writer/pkg/styles"
+	"github.com/cengizhankose/bubble-writer/internal/styles"
 )
 
 // Renderer orchestrates all UI components

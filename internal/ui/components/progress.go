@@ -61,30 +61,35 @@ func (pb *ProgressBar) Render(model game.Model) string {
 
 // renderProgress renders the progress bar with the given progress value (0-1)
 func (pb *ProgressBar) renderProgress(progress float64) string {
-	if pb.width <= 0 {
+	return pb.renderProgressWithWidth(progress, pb.width)
+}
+
+// renderProgressWithWidth renders a progress bar at the specified width
+func (pb *ProgressBar) renderProgressWithWidth(progress float64, width int) string {
+	if width <= 0 {
 		return ""
 	}
 
-	filledWidth := int(progress * float64(pb.width))
-	if filledWidth > pb.width {
-		filledWidth = pb.width
+	filledWidth := int(progress * float64(width))
+	if filledWidth > width {
+		filledWidth = width
 	}
 
 	var sb strings.Builder
 
 	// Add filled portion
-	for i := 0; i < filledWidth && i < pb.width; i++ {
+	for i := 0; i < filledWidth && i < width; i++ {
 		sb.WriteString(pb.charSet.Filled)
 	}
 
 	// Add current position indicator if not complete
-	if filledWidth < pb.width {
+	if filledWidth < width {
 		sb.WriteString(pb.charSet.Current)
 		filledWidth++
 	}
 
 	// Add empty portion
-	for i := filledWidth; i < pb.width; i++ {
+	for i := filledWidth; i < width; i++ {
 		sb.WriteString(pb.charSet.Empty)
 	}
 
@@ -106,11 +111,10 @@ func (pb *ProgressBar) RenderWithPercentage(model game.Model) string {
 	// Add percentage
 	sb.WriteString(fmt.Sprintf("%d%% ", percentage))
 
-	// Add progress bar
+	// Add progress bar using a local width to avoid mutating pb.width
 	barWidth := pb.width - 4 // Leave space for percentage
 	if barWidth > 0 {
-		pb.width = barWidth
-		sb.WriteString(pb.renderProgress(progress))
+		sb.WriteString(pb.renderProgressWithWidth(progress, barWidth))
 	}
 
 	return sb.String()

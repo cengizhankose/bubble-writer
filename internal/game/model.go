@@ -2,6 +2,8 @@ package game
 
 import (
 	"time"
+
+	"github.com/cengizhankose/bubble-writer/internal/analytics"
 )
 
 // Model represents the game state and data
@@ -10,7 +12,7 @@ type Model struct {
 	State State `json:"state"`
 
 	// Text data
-	Text     string `json:"text"`
+	Text      string `json:"text"`
 	TypedText string `json:"typed_text"`
 
 	// Timer
@@ -18,6 +20,9 @@ type Model struct {
 
 	// Statistics
 	Stats Stats `json:"stats"`
+
+	// Session-level keystroke analytics
+	SessionLog *analytics.SessionLog `json:"-"`
 
 	// UI dimensions
 	Width  int `json:"width"`
@@ -30,13 +35,14 @@ func NewModel(text string) Model {
 	stats.SetTotalChars(len(text))
 
 	return Model{
-		State:     ReadyState,
-		Text:      text,
-		TypedText: "",
-		Timer:     NewTimer(),
-		Stats:     stats,
-		Width:     80,
-		Height:    24,
+		State:      ReadyState,
+		Text:       text,
+		TypedText:  "",
+		Timer:      NewTimer(),
+		Stats:      stats,
+		SessionLog: analytics.NewSessionLog(text),
+		Width:      80,
+		Height:     24,
 	}
 }
 
@@ -45,6 +51,7 @@ func (m *Model) Start() {
 	if m.State.CanStart() {
 		m.State = TypingState
 		m.Timer.Start()
+		m.SessionLog.Start()
 	}
 }
 
@@ -53,6 +60,7 @@ func (m *Model) Finish() {
 	if m.State.IsActive() {
 		m.State = FinishedState
 		m.Timer.Stop()
+		m.SessionLog.Finish()
 		m.Stats.Calculate(
 			m.Stats.CorrectChars,
 			m.Stats.IncorrectChars,
@@ -70,6 +78,7 @@ func (m *Model) Reset(text string) {
 	m.Timer.Reset()
 	m.Stats.Reset()
 	m.Stats.SetTotalChars(len(text))
+	m.SessionLog.Reset(text)
 }
 
 // TypeChar processes a typed character
@@ -82,14 +91,20 @@ func (m *Model) TypeChar(char string) bool {
 		return false
 	}
 
-	expectedChar := string(m.Text[len(m.TypedText)])
+	pos := len(m.TypedText)
+	expectedChar := string(m.Text[pos])
+	isCorrect := char == expectedChar
+
 	m.TypedText += char
 
-	if char == expectedChar {
+	if isCorrect {
 		m.Stats.AddCorrect()
 	} else {
 		m.Stats.AddIncorrect()
 	}
+
+	// Record keystroke in session log
+	m.SessionLog.RecordKeystroke(pos, expectedChar, char, isCorrect)
 
 	// Check if text is complete
 	if len(m.TypedText) >= len(m.Text) {
@@ -109,15 +124,19 @@ func (m *Model) Backspace() bool {
 	lastPos := len(m.TypedText) - 1
 	lastChar := m.TypedText[lastPos]
 	expectedChar := m.Text[lastPos]
+	wasCorrect := lastChar == expectedChar
 
 	m.TypedText = m.TypedText[:lastPos]
 
 	// Update statistics
-	if lastChar == expectedChar {
+	if wasCorrect {
 		m.Stats.RemoveCorrect()
 	} else {
 		m.Stats.RemoveIncorrect()
 	}
+
+	// Record backspace in session log
+	m.SessionLog.RecordBackspace(lastPos, string(expectedChar), string(lastChar), wasCorrect)
 
 	return true
 }

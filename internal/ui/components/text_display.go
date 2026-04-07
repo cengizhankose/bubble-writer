@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/cengizhankose/bubble-writer/internal/game"
-	"github.com/cengizhankose/bubble-writer/pkg/styles"
+	"github.com/cengizhankose/bubble-writer/internal/styles"
 )
 
 // TextDisplay handles the rendering of the typing text
