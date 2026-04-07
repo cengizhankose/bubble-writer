@@ -1,1 +1,28 @@
+# Environment
 .env
+
+# Binary
+bubble-writer
+bin/
+
+# Database
+*.db
+*.db-shm
+*.db-wal
+
+# Coverage
+coverage.out
+coverage.html
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+
+# Vendor
+vendor/
+
+# IDE
+.idea/
+.vscode/

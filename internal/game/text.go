@@ -1,16 +1,14 @@
 package game
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"strings"
-	"time"
 )
 
 // TextProvider manages typing texts
 type TextProvider struct {
 	Texts     []string `json:"texts"`
 	UsedTexts []string `json:"used_texts"`
-	rand      *rand.Rand
 }
 
 // NewTextProvider creates a new text provider
@@ -18,7 +16,6 @@ func NewTextProvider() *TextProvider {
 	return &TextProvider{
 		Texts:     getDefaultTexts(),
 		UsedTexts: make([]string, 0),
-		rand:      rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 }
 
@@ -27,7 +24,6 @@ func NewTextProviderWithTexts(texts []string) *TextProvider {
 	return &TextProvider{
 		Texts:     texts,
 		UsedTexts: make([]string, 0),
-		rand:      rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 }
 
@@ -56,7 +52,7 @@ func (tp *TextProvider) GetRandomText() string {
 	}
 
 	// Select random text
-	selectedText := availableTexts[tp.rand.Intn(len(availableTexts))]
+	selectedText := availableTexts[rand.IntN(len(availableTexts))]
 	tp.UsedTexts = append(tp.UsedTexts, selectedText)
 
 	return selectedText
@@ -94,11 +90,12 @@ func (tp *TextProvider) ResetUsedTexts() {
 	tp.UsedTexts = make([]string, 0)
 }
 
-// ShuffleTexts shuffles the order of texts
+// ShuffleTexts shuffles the order of texts using Fisher-Yates
 func (tp *TextProvider) ShuffleTexts() {
-	tp.rand.Shuffle(len(tp.Texts), func(i, j int) {
+	for i := len(tp.Texts) - 1; i > 0; i-- {
+		j := rand.IntN(i + 1)
 		tp.Texts[i], tp.Texts[j] = tp.Texts[j], tp.Texts[i]
-	})
+	}
 }
 
 // isTextUsed checks if a text has been used recently
@@ -203,5 +200,5 @@ func (tp *TextProvider) GetRandomTextByDifficulty(difficulty TextDifficulty) str
 		return tp.GetRandomText() // Fallback to any text
 	}
 
-	return texts[tp.rand.Intn(len(texts))]
+	return texts[rand.IntN(len(texts))]
 }

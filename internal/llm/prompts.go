@@ -2,20 +2,15 @@ package llm
 
 import (
 	"fmt"
-	"math/rand"
-	"time"
+	"math/rand/v2"
 )
 
 // PromptBuilder helps construct prompts for text generation
-type PromptBuilder struct {
-	rand *rand.Rand
-}
+type PromptBuilder struct{}
 
 // NewPromptBuilder creates a new prompt builder
 func NewPromptBuilder() *PromptBuilder {
-	return &PromptBuilder{
-		rand: rand.New(rand.NewSource(time.Now().UnixNano())),
-	}
+	return &PromptBuilder{}
 }
 
 // BuildPrompt constructs a complete prompt based on options
@@ -212,14 +207,14 @@ func (pb *PromptBuilder) GenerateRandomPrompt() TextGenerationOptions {
 	}
 
 	return TextGenerationOptions{
-		Difficulty:     difficulties[pb.rand.Intn(len(difficulties))],
-		Topic:         topics[pb.rand.Intn(len(topics))],
+		Difficulty:     difficulties[rand.IntN(len(difficulties))],
+		Topic:         topics[rand.IntN(len(topics))],
 		Length:        0, // Will be determined by difficulty
-		Style:         styles[pb.rand.Intn(len(styles))],
-		Purpose:       purposes[pb.rand.Intn(len(purposes))],
+		Style:         styles[rand.IntN(len(styles))],
+		Purpose:       purposes[rand.IntN(len(purposes))],
 		IncludePunc:   true,
-		IncludeNumbers: pb.rand.Float32() > 0.7, // 30% chance to include numbers
-		MaxWords:      pb.rand.Intn(50) + 50,   // 50-100 words
+		IncludeNumbers: rand.Float32() > 0.7, // 30% chance to include numbers
+		MaxWords:      rand.IntN(50) + 50,   // 50-100 words
 		MinWords:      30,
 	}
 }

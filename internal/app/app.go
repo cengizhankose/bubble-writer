@@ -2,9 +2,11 @@ package app
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/cengizhankose/bubble-writer/internal/analytics"
 	"github.com/cengizhankose/bubble-writer/internal/config"
 	"github.com/cengizhankose/bubble-writer/internal/game"
 	"github.com/cengizhankose/bubble-writer/internal/llm"
@@ -28,10 +30,13 @@ type App struct {
 
 	// LLM service
 	llmGenerator *llm.TextGenerator
-	llmEnabled  bool
+	llmEnabled   bool
+
+	// Analytics
+	analyticsStore *analytics.Store
 
 	// Application state
-	initialized     bool
+	initialized      bool
 	isGeneratingText bool
 	isStreamingText bool
 	streamingText   strings.Builder
@@ -69,15 +74,13 @@ func NewApp(config *config.Config) *App {
 		// Create OpenRouter client
 		llmClient := llm.NewOpenRouterClient(llmConfig)
 
-		// Create text generator
-		llmGen = llm.NewTextGenerator(llmClient)
+		// Create text generator with cache in data directory
+		dbPath := filepath.Join(config.Paths.DataDir, "texts.db")
+		llmGen = llm.NewTextGenerator(llmClient, dbPath)
 		llmEnabled = true
 
-		// Health check (non-blocking - just for logging)
-		if err := llmClient.HealthCheck(); err != nil {
-			fmt.Printf("Warning: LLM health check failed: %v\n", err)
-			fmt.Printf("Note: LLM functionality will still be available but may have issues\n")
-		}
+		// Health check (non-blocking, failure is non-fatal)
+		_ = llmClient.HealthCheck()
 	}
 
 	// Get initial text - try LLM first if enabled, then fall back to static texts
@@ -99,15 +102,20 @@ func NewApp(config *config.Config) *App {
 	// Create renderer
 	renderer := ui.NewRenderer(config.UI.Theme)
 
+	// Initialize analytics store
+	analyticsDBPath := filepath.Join(config.Paths.DataDir, "analytics.db")
+	analyticsStore, _ := analytics.NewStore(analyticsDBPath)
+
 	// Create app
 	app := &App{
-		config:       config,
-		model:        gameModel,
-		renderer:     renderer,
-		textProvider: textProvider,
-		llmGenerator: llmGen,
-		llmEnabled:   llmEnabled,
-		initialized:  true,
+		config:         config,
+		model:          gameModel,
+		renderer:       renderer,
+		textProvider:   textProvider,
+		llmGenerator:   llmGen,
+		llmEnabled:     llmEnabled,
+		analyticsStore: analyticsStore,
+		initialized:    true,
 	}
 
 	return app
@@ -133,9 +141,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case TickMsg:
 		return a.handleTickMsg(msg)
-
-	case WindowSizeMsg:
-		return a.handleWindowSizeMsg(msg)
 
 	case ThemeChangeMsg:
 		return a.handleThemeChangeMsg(msg)
@@ -165,7 +170,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, tea.Quit
 
 	case tea.WindowSizeMsg:
-		return a.handleTeaWindowSizeMsg(msg)
+		a.model.SetDimensions(msg.Width, msg.Height)
+		a.renderer.SetDimensions(msg.Width, msg.Height)
+		return a, nil
 	}
 
 	return a, nil
@@ -226,6 +233,12 @@ func (a *App) handleTypingStateKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Handle character input
 	if len(msg.String()) == 1 {
 		a.model.TypeChar(msg.String())
+
+		// If the game just finished, persist the session analytics
+		if a.model.State == game.FinishedState {
+			a.saveSessionAnalytics()
+		}
+
 		return a, a.tickCmd()
 	}
 
@@ -240,7 +253,11 @@ func (a *App) handleFinishedStateKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.model.Reset(a.model.Text)
 		return a, a.tickCmd()
 	case "n":
-		// Reset with new text
+		// Generate new text via LLM if available, otherwise use static
+		if a.IsLLMEnabled() {
+			a.isGeneratingText = true
+			return a, a.GenerateRandomLLMText()
+		}
 		newText := a.textProvider.GetRandomText()
 		a.model.Reset(newText)
 		return a, a.tickCmd()
@@ -256,20 +273,6 @@ func (a *App) handleTickMsg(msg TickMsg) (tea.Model, tea.Cmd) {
 		a.model.UpdateRealTimeStats()
 		return a, a.tickCmd()
 	}
-	return a, nil
-}
-
-// handleWindowSizeMsg handles window resize messages
-func (a *App) handleWindowSizeMsg(msg WindowSizeMsg) (tea.Model, tea.Cmd) {
-	a.model.SetDimensions(msg.Width, msg.Height)
-	a.renderer.SetDimensions(msg.Width, msg.Height)
-	return a, nil
-}
-
-// handleTeaWindowSizeMsg handles Bubble Tea window resize messages
-func (a *App) handleTeaWindowSizeMsg(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
-	a.model.SetDimensions(msg.Width, msg.Height)
-	a.renderer.SetDimensions(msg.Width, msg.Height)
 	return a, nil
 }
 
@@ -371,8 +374,6 @@ func (a *App) handleErrorMsg(msg ErrorMsg) (tea.Model, tea.Cmd) {
 	// Set error for display
 	a.lastError = msg.Error.Error()
 
-	// Log the error
-	fmt.Printf("Error: %v\n", msg.Error)
 	return a, a.tickCmd() // Force UI refresh to show error
 }
 
@@ -382,6 +383,34 @@ func (a *App) tickCmd() tea.Cmd {
 	return tea.Tick(interval, func(t time.Time) tea.Msg {
 		return TickMsg{Time: t}
 	})
+}
+
+// saveSessionAnalytics persists the completed session to the analytics store.
+func (a *App) saveSessionAnalytics() {
+	if a.analyticsStore == nil {
+		return
+	}
+
+	result := analytics.SessionResult{
+		Text:            a.model.Text,
+		StartedAt:       a.model.SessionLog.StartedAt,
+		FinishedAt:      a.model.SessionLog.FinishedAt,
+		WPM:             a.model.Stats.GetWPM(),
+		Accuracy:        a.model.Stats.GetAccuracy(),
+		TotalChars:      a.model.Stats.TotalChars,
+		CorrectChars:    a.model.Stats.CorrectChars,
+		IncorrectChars:  a.model.Stats.IncorrectChars,
+		CorrectedErrors: a.model.Stats.CorrectedErrors,
+		DurationSec:     a.model.Timer.ElapsedSeconds(),
+	}
+
+	// Save in a goroutine so it doesn't block the UI
+	go a.analyticsStore.SaveSession(result, a.model.SessionLog)
+}
+
+// GetAnalyticsStore returns the analytics store (may be nil).
+func (a *App) GetAnalyticsStore() *analytics.Store {
+	return a.analyticsStore
 }
 
 // GetConfig returns the current configuration
@@ -443,8 +472,6 @@ func (a *App) GenerateText() tea.Cmd {
 				// Add to static provider for future fallback
 				a.textProvider.AddText(cachedText.Text)
 				return TextGeneratedMsg{Text: cachedText.Text}
-			} else {
-				fmt.Printf("Warning: LLM text generation failed: %v\n", err)
 			}
 		}
 
@@ -475,8 +502,6 @@ func (a *App) GenerateTextStream(opts llm.TextGenerationOptions) tea.Msg {
 		if cachedText, err := a.llmGenerator.GeneratePracticeText(opts); err == nil {
 			a.textProvider.AddText(cachedText.Text)
 			return TextGeneratedMsg{Text: cachedText.Text}
-		} else {
-			fmt.Printf("Warning: LLM text generation failed: %v\n", err)
 		}
 	}
 
@@ -525,7 +550,9 @@ func (a *App) GenerateRandomLLMText() tea.Cmd {
 		}
 
 		opts := a.llmGenerator.GenerateRandomPrompt()
-		return a.GenerateTextWithOptions(opts)
+		// Call GenerateTextStream directly (returns tea.Msg) instead of
+		// GenerateTextWithOptions (returns tea.Cmd) to avoid nested Cmd
+		return a.GenerateTextStream(opts)
 	}
 }
 

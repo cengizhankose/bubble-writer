@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/cengizhankose/bubble-writer/pkg/styles"
+	"github.com/cengizhankose/bubble-writer/internal/styles"
 )
 
 // ErrorBanner handles the rendering of error messages

@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"sync"
@@ -15,9 +14,10 @@ import (
 
 // TextCache provides caching functionality for generated texts
 type TextCache struct {
-	db       *sql.DB
-	mu       sync.RWMutex
-	path     string
+	db      *sql.DB
+	mu      sync.RWMutex
+	path    string
+	stopC   chan struct{}
 }
 
 // NewTextCache creates a new text cache with the given database path
@@ -35,8 +35,9 @@ func NewTextCache(dbPath string) (*TextCache, error) {
 	}
 
 	cache := &TextCache{
-		db:   db,
-		path: dbPath,
+		db:    db,
+		path:  dbPath,
+		stopC: make(chan struct{}),
 	}
 
 	// Initialize database schema
@@ -129,18 +130,23 @@ func (c *TextCache) Get(id string) (*CachedText, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
+	return c.getUnlocked(id)
+}
+
+// getUnlocked retrieves a text by ID without acquiring a lock (caller must hold lock)
+func (c *TextCache) getUnlocked(id string) (*CachedText, error) {
 	query := `SELECT text, options, model, created_at, expires_at, usage, tags, access_count, last_accessed
 		FROM cached_texts WHERE id = ? AND expires_at > ?`
 
 	var (
-		text        string
-		optionsJSON string
-		model       string
-		createdAt   int64
-		expiresAt   int64
-		usageJSON   string
-		tagsJSON    string
-		accessCount int
+		text         string
+		optionsJSON  string
+		model        string
+		createdAt    int64
+		expiresAt    int64
+		usageJSON    string
+		tagsJSON     string
+		accessCount  int
 		lastAccessed int64
 	)
 
@@ -214,8 +220,8 @@ func (c *TextCache) GetByOptions(opts TextGenerationOptions) *CachedText {
 		return nil // Not found or error
 	}
 
-	// Get full text
-	text, err := c.Get(id)
+	// Get full text (already holding RLock, use unlocked version)
+	text, err := c.getUnlocked(id)
 	if err != nil {
 		return nil
 	}
@@ -238,8 +244,8 @@ func (c *TextCache) GetRandom() *CachedText {
 		return nil // No texts available
 	}
 
-	// Get full text
-	text, err := c.Get(id)
+	// Get full text (already holding RLock, use unlocked version)
+	text, err := c.getUnlocked(id)
 	if err != nil {
 		return nil
 	}
@@ -384,19 +390,22 @@ func (c *TextCache) updateAccess(id string) {
 	_, err := c.db.Exec(`UPDATE cached_texts
 		SET access_count = access_count + 1, last_accessed = ?
 		WHERE id = ?`, time.Now().Unix(), id)
-	if err != nil {
-		// Log warning but don't fail
-		fmt.Printf("Warning: failed to update access count: %v\n", err)
-	}
+	// Access count update failure is non-fatal
+	_ = err
 }
 
 // startCleanup starts a background goroutine to clean expired entries
 func (c *TextCache) startCleanup() {
-	ticker := time.NewTicker(time.Hour) // Cleanup every hour
+	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 
-	for range ticker.C {
-		c.cleanupExpired()
+	for {
+		select {
+		case <-ticker.C:
+			c.cleanupExpired()
+		case <-c.stopC:
+			return
+		}
 	}
 }
 
@@ -405,19 +414,12 @@ func (c *TextCache) cleanupExpired() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	result, err := c.db.Exec("DELETE FROM cached_texts WHERE expires_at < ?", time.Now().Unix())
-	if err != nil {
-		fmt.Printf("Warning: failed to cleanup expired entries: %v\n", err)
-		return
-	}
-
-	if rowsAffected, _ := result.RowsAffected(); rowsAffected > 0 {
-		fmt.Printf("Cleaned up %d expired cache entries\n", rowsAffected)
-	}
+	_, _ = c.db.Exec("DELETE FROM cached_texts WHERE expires_at < ?", time.Now().Unix())
 }
 
-// Close closes the cache database
+// Close stops the cleanup goroutine and closes the cache database
 func (c *TextCache) Close() error {
+	close(c.stopC)
 	return c.db.Close()
 }
 
@@ -427,13 +429,13 @@ func (c *TextCache) Backup(backupPath string) error {
 	defer c.mu.RUnlock()
 
 	// Read the database file
-	data, err := ioutil.ReadFile(c.path)
+	data, err := os.ReadFile(c.path)
 	if err != nil {
 		return fmt.Errorf("failed to read cache database: %w", err)
 	}
 
 	// Write backup
-	if err := ioutil.WriteFile(backupPath, data, 0644); err != nil {
+	if err := os.WriteFile(backupPath, data, 0644); err != nil {
 		return fmt.Errorf("failed to write backup: %w", err)
 	}
 
@@ -449,12 +451,12 @@ func (c *TextCache) Restore(backupPath string) error {
 	c.db.Close()
 
 	// Copy backup file
-	data, err := ioutil.ReadFile(backupPath)
+	data, err := os.ReadFile(backupPath)
 	if err != nil {
 		return fmt.Errorf("failed to read backup file: %w", err)
 	}
 
-	if err := ioutil.WriteFile(c.path, data, 0644); err != nil {
+	if err := os.WriteFile(c.path, data, 0644); err != nil {
 		return fmt.Errorf("failed to restore backup: %w", err)
 	}
 

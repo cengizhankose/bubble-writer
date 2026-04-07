@@ -38,7 +38,7 @@ build: ## Build the application
 
 build-prod: ## Build production binary with optimizations
 	@echo "🏗️ Building production binary..."
-	CGO_ENABLED=0 go build $(LDFLAGS) -ldflags "-s -w" -o $(BINARY) ./cmd/bubble-writer
+	CGO_ENABLED=1 go build -ldflags "-s -w -X main.Version=$(VERSION) -X main.Commit=$(COMMIT) -X main.BuildDate=$(BUILD_DATE)" -o $(BINARY) ./cmd/bubble-writer
 
 install: build ## Install the application to GOBIN
 	@echo "📦 Installing $(APP_NAME)..."
